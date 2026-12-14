@@ -1205,20 +1205,30 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
-          distribution: temurin
+          distribution: 'temurin'
           java-version: '21'
-      - uses: android-actions/setup-android@v3
-      - run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+      - name: Configure Android SDK & Keystore
+        shell: bash
+        run: |
+          SDK_ROOT="${'$'}{ANDROID_HOME:-${'$'}{ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${'$'}SDK_ROOT" >> "${'$'}GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${'$'}SDK_ROOT" >> "${'$'}GITHUB_ENV"
+          SDKMANAGER="${'$'}(command -v sdkmanager || find "${'$'}SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          if [ -n "${'$'}SDKMANAGER" ]; then
+            yes | "${'$'}SDKMANAGER" --sdk_root="${'$'}SDK_ROOT" --licenses > /dev/null 2>&1 || true
+            "${'$'}SDKMANAGER" --sdk_root="${'$'}SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;36.0.0" || true
+          fi
           [ -f debug.keystore ] || keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Debug,O=Nexus,C=US"
           [ -f .env ] || cp -n .env.example .env 2>/dev/null || touch .env
           chmod +x gradlew
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: 'basic'
       - run: ./gradlew :app:assembleDebug --no-daemon
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: app-debug-apk
           path: app/build/outputs/apk/debug/*.apk
