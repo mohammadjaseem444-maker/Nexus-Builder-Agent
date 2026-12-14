@@ -1,0 +1,8 @@
+{
+  "name": "Nexus Builder",
+  "description": "Multi-provider AI app builder, real-time Linux environment, AI Air File Manager, and live analytics dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
