@@ -1,5 +1,7 @@
 package com.example
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -16,8 +18,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -39,8 +43,21 @@ private data class NavTabItem(
 )
 
 class MainActivity : ComponentActivity() {
+    private var pendingOAuthUri by mutableStateOf<Uri?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.data?.scheme == "nexusbuilder") {
+            pendingOAuthUri = intent.data
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.data?.scheme == "nexusbuilder") {
+            pendingOAuthUri = intent?.data
+        }
         enableEdgeToEdge()
         setContent {
             val vm: NexusViewModel = viewModel()
@@ -51,6 +68,7 @@ class MainActivity : ComponentActivity() {
             val pendingAttachments by vm.pendingAttachments.collectAsStateWithLifecycle()
             val isAiGenerating by vm.isAiGenerating.collectAsStateWithLifecycle()
             val liveAgentStatus by vm.liveAgentStatus.collectAsStateWithLifecycle()
+            val streamingTurn by vm.streamingTurn.collectAsStateWithLifecycle()
             val isAiEditingFile by vm.isAiEditingFile.collectAsStateWithLifecycle()
             val runtimeTestResult by vm.runtimeTestResult.collectAsStateWithLifecycle()
             val isRunningAppTest by vm.isRunningAppTest.collectAsStateWithLifecycle()
@@ -71,9 +89,17 @@ class MainActivity : ComponentActivity() {
             val githubRepos by vm.githubRepos.collectAsStateWithLifecycle()
             val selectedGithubRepo by vm.selectedGithubRepo.collectAsStateWithLifecycle()
             val githubWorkflowStatus by vm.githubWorkflowStatus.collectAsStateWithLifecycle()
+            val githubDevicePrompt by vm.githubDevicePrompt.collectAsStateWithLifecycle()
             val isSyncingConnector by vm.isSyncingConnector.collectAsStateWithLifecycle()
 
+            val uriHandler = LocalUriHandler.current
             val snackbarHostState = remember { SnackbarHostState() }
+
+            LaunchedEffect(pendingOAuthUri) {
+                val uri = pendingOAuthUri ?: return@LaunchedEffect
+                vm.handleOAuthRedirectUri(uri)
+                pendingOAuthUri = null
+            }
 
             LaunchedEffect(statusBanner) {
                 statusBanner?.let { msg ->
@@ -151,7 +177,15 @@ class MainActivity : ComponentActivity() {
                                                     contentDescription = stringResource(item.labelRes)
                                                 )
                                             },
-                                            label = { Text(stringResource(item.labelRes), maxLines = 1) },
+                                            label = {
+                                                Text(
+                                                    text = stringResource(item.labelRes),
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            },
                                             modifier = Modifier.testTag(item.testTag)
                                         )
                                     }
@@ -212,6 +246,7 @@ class MainActivity : ComponentActivity() {
                                         attachments = pendingAttachments,
                                         isGenerating = isAiGenerating,
                                         liveAgentStatus = liveAgentStatus,
+                                        streamingTurn = streamingTurn,
                                         onSelectProvider = vm::selectProvider,
                                         onSelectModelInChat = vm::selectModelInChat,
                                         onOpenProvidersTab = { vm.selectSection(NexusSection.PROVIDERS) },
@@ -291,6 +326,7 @@ class MainActivity : ComponentActivity() {
                                         githubRepos = githubRepos,
                                         selectedGithubRepo = selectedGithubRepo,
                                         githubWorkflowStatus = githubWorkflowStatus,
+                                        githubDevicePrompt = githubDevicePrompt,
                                         isSyncingConnector = isSyncingConnector,
                                         ram = ramTelemetry,
                                         onSelectProvider = vm::selectProvider,
@@ -300,11 +336,23 @@ class MainActivity : ComponentActivity() {
                                         onToggleLowRam = vm::toggleLowRamMode,
                                         onToggleDarkTheme = vm::toggleDarkTheme,
                                         onConnectGitHub = vm::connectGitHub,
+                                        onStartGitHubOneTap = { clientId ->
+                                            vm.startGitHubOneTapLogin(clientId) { url ->
+                                                runCatching { uriHandler.openUri(url) }
+                                            }
+                                        },
+                                        onCancelGitHubDeviceLogin = vm::cancelGitHubDeviceLogin,
+                                        onToggleGithubAutoSync = vm::toggleGithubAutoSync,
                                         onSelectGitHubRepo = vm::selectGitHubRepo,
                                         onCreateGitHubRepo = vm::createAndSelectGitHubRepo,
                                         onPushWorkspaceToGitHub = vm::pushWorkspaceToGitHub,
                                         onRefreshGitHubBuildStatus = vm::refreshGitHubBuildStatus,
                                         onTestConnectConnector = vm::testAndConnectConnector,
+                                        onStartPkceOAuth = { connectorId, clientId ->
+                                            vm.startConnectorPkceOAuth(connectorId, clientId) { url ->
+                                                runCatching { uriHandler.openUri(url) }
+                                            }
+                                        },
                                         onAddCustomConnector = vm::addCustomConnector,
                                         onDeleteConnector = vm::deleteConnector
                                     )

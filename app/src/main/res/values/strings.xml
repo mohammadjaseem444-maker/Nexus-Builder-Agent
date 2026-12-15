@@ -3,7 +3,7 @@
     <string name="nav_dashboard">Pulse</string>
     <string name="nav_studio">Build</string>
     <string name="nav_linux">Terminal</string>
-    <string name="nav_files">Air Files</string>
+    <string name="nav_files">Files</string>
     <string name="nav_providers">Providers</string>
     <string name="low_ram_optimized">Low-RAM Mode Active</string>
 </resources>

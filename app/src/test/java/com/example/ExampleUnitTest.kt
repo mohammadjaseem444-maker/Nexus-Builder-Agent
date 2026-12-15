@@ -99,13 +99,69 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun default_connectors_include_github_and_mcp_servers() {
+    fun default_connectors_include_github_canva_google_and_mcp_servers() {
         val defaults = com.example.data.connectors.McpClientService.defaultConnectors()
         val ids = defaults.map { it.id }
-        assertTrue(ids.containsAll(listOf("github", "mcp_github", "mcp_context7", "app_supabase", "app_webhook")))
+        assertTrue(
+            ids.containsAll(
+                listOf(
+                    "github",
+                    "app_canva",
+                    "app_gmail",
+                    "app_gdrive",
+                    "app_gtasks",
+                    "app_gcalendar",
+                    "mcp_github",
+                    "mcp_notion",
+                    "mcp_figma",
+                    "mcp_linear",
+                    "mcp_slack",
+                    "mcp_context7",
+                    "app_supabase",
+                    "app_webhook"
+                )
+            )
+        )
         val gh = defaults.first { it.id == "github" }
         assertEquals("GITHUB", gh.category)
         val mcp = defaults.first { it.id == "mcp_context7" }
         assertEquals("MCP_SERVER", mcp.category)
+        val canva = defaults.first { it.id == "app_canva" }
+        assertEquals("APP_CONNECTOR", canva.category)
+    }
+
+    @Test
+    fun streaming_thought_tag_splitter_separates_thought_and_text_across_chunks() {
+        val splitter = com.example.data.ai.StreamingThoughtTagSplitter()
+        val thoughts = StringBuilder()
+        val texts = StringBuilder()
+
+        val chunks = listOf(
+            "Intro <tho",
+            "ught>Checking ",
+            "files first</tho",
+            "ught>Now editing ",
+            "<think>Verify DOM</think>Done!"
+        )
+        for (chunk in chunks) {
+            splitter.feed(chunk) { th, tx ->
+                thoughts.append(th)
+                texts.append(tx)
+            }
+        }
+        splitter.flush { th, tx ->
+            thoughts.append(th)
+            texts.append(tx)
+        }
+
+        assertEquals("Checking files firstVerify DOM", thoughts.toString())
+        assertEquals("Intro Now editing Done!", texts.toString())
+    }
+
+    @Test
+    fun oauth_specs_cover_google_and_canva_connectors() {
+        val specs = com.example.data.connectors.OAuthConnectorService.oauthSpecs
+        assertTrue(specs.keys.containsAll(listOf("app_gmail", "app_gdrive", "app_gtasks", "app_gcalendar", "app_canva")))
+        assertEquals("nexusbuilder://oauth", com.example.data.connectors.OAuthConnectorService.REDIRECT_URI)
     }
 }

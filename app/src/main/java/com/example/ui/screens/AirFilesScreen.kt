@@ -138,7 +138,7 @@ fun AirFilesScreen(
                     Tab(
                         selected = activeTab == 0,
                         onClick = { activeTab = 0 },
-                        text = { Text("Air Files (${files.count { !it.isDirectory }})") },
+                        text = { Text("Files (${files.count { !it.isDirectory }})", maxLines = 1, softWrap = false) },
                         modifier = Modifier.testTag("tab_air_files")
                     )
                     Tab(
@@ -202,7 +202,13 @@ fun AirFilesScreen(
                                         tint = if (file.isDirectory) NexusSemanticColors.Warning else MaterialTheme.colorScheme.primary
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(file.relativePath, style = MaterialTheme.typography.titleSmall, fontFamily = JetBrainsMonoFamily)
+                                        Text(
+                                            text = file.relativePath,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontFamily = JetBrainsMonoFamily,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                         if (!file.isDirectory) {
                                             Text("${file.sizeBytes} bytes", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
@@ -232,9 +238,9 @@ fun AirFilesScreen(
                             text = selectedFilePath.ifBlank { "No file selected" },
                             fontFamily = JetBrainsMonoFamily,
                             style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).padding(end = 6.dp)
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             IconButton(

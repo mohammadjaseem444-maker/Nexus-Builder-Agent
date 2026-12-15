@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -11,41 +12,69 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.connectors.GitHubDeviceCodeInfo
 import com.example.data.connectors.GitHubRepoItem
 import com.example.data.connectors.GitHubWorkflowStatus
+import com.example.data.connectors.OAuthConnectorService
 import com.example.data.local.ConnectorEntity
+import com.example.data.preferences.NexusSettings
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.NexusSemanticColors
+import org.json.JSONObject
 
 @Composable
 fun ConnectorsPane(
+    settings: NexusSettings,
     activeWorkspace: String,
     connectors: List<ConnectorEntity>,
     githubRepos: List<GitHubRepoItem>,
     selectedGithubRepo: String,
     githubWorkflowStatus: GitHubWorkflowStatus?,
+    githubDevicePrompt: GitHubDeviceCodeInfo?,
     isSyncingConnector: Boolean,
     onConnectGitHub: (String) -> Unit,
+    onStartGitHubOneTap: (String) -> Unit,
+    onCancelGitHubDeviceLogin: () -> Unit,
+    onToggleGithubAutoSync: (Boolean) -> Unit,
     onSelectGitHubRepo: (String) -> Unit,
     onCreateGitHubRepo: (String, Boolean) -> Unit,
     onPushWorkspaceToGitHub: (Boolean) -> Unit,
     onRefreshGitHubBuildStatus: () -> Unit,
     onTestConnectConnector: (ConnectorEntity, String, String) -> Unit,
+    onStartPkceOAuth: (String, String) -> Unit,
     onAddCustomConnector: (String, String, String, String, String) -> Unit,
     onDeleteConnector: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val githubConnector = remember(connectors) { connectors.find { it.id == "github" } }
     val otherConnectors = remember(connectors) { connectors.filter { it.id != "github" } }
+    var selectedCategory by remember { mutableStateOf("All") }
+    val ecosystemIds = remember {
+        setOf("app_canva", "app_gmail", "app_gdrive", "app_gtasks", "app_gcalendar")
+    }
+    val filteredConnectors = remember(otherConnectors, selectedCategory) {
+        when (selectedCategory) {
+            "Google & Canva" -> otherConnectors.filter { it.id in ecosystemIds }
+            "MCP Servers" -> otherConnectors.filter { it.category == "MCP_SERVER" }
+            "Webhooks" -> otherConnectors.filter { it.category == "APP_CONNECTOR" && it.id !in ecosystemIds }
+            else -> otherConnectors
+        }
+    }
 
     var githubTokenInput by remember(githubConnector?.authToken) {
         mutableStateOf(githubConnector?.authToken.orEmpty())
+    }
+    var githubClientIdInput by remember(settings.githubOAuthClientId) {
+        mutableStateOf(settings.githubOAuthClientId)
     }
     var showToken by remember { mutableStateOf(false) }
     var showRepoMenu by remember { mutableStateOf(false) }
@@ -54,6 +83,7 @@ fun ConnectorsPane(
     var editingConnector by remember { mutableStateOf<ConnectorEntity?>(null) }
     var showAddConnectorDialog by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
+    val clipboard = LocalClipboardManager.current
 
     LazyColumn(
         modifier = modifier
@@ -102,7 +132,7 @@ fun ConnectorsPane(
                             Column {
                                 Text("GitHub Connect & Auto APK", style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    text = githubConnector?.statusText ?: "Add GitHub PAT to connect",
+                                    text = githubConnector?.statusText ?: "1-Tap OAuth or PAT to connect",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (githubConnector?.isConnected == true) {
                                         NexusSemanticColors.Success
@@ -119,10 +149,118 @@ fun ConnectorsPane(
                         }
                     }
 
+                    // 1-Tap GitHub OAuth Device Flow Section
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "1-Tap GitHub Sign-In (Browser OAuth Device Flow)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = githubClientIdInput,
+                                    onValueChange = { githubClientIdInput = it },
+                                    label = { Text("GitHub OAuth App Client ID") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("github_oauth_client_id_input")
+                                )
+                                FilledTonalButton(
+                                    onClick = { onStartGitHubOneTap(githubClientIdInput) },
+                                    enabled = githubClientIdInput.isNotBlank() && !isSyncingConnector,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("github_onetap_button")
+                                ) {
+                                    Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("1-Tap")
+                                }
+                            }
+
+                            if (githubDevicePrompt != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            "Enter this code on GitHub:",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = githubDevicePrompt.userCode,
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                fontFamily = JetBrainsMonoFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                OutlinedButton(
+                                                    onClick = { clipboard.setText(AnnotatedString(githubDevicePrompt.userCode)) },
+                                                    modifier = Modifier.heightIn(min = 40.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Copy")
+                                                }
+                                                Button(
+                                                    onClick = { runCatching { uriHandler.openUri(githubDevicePrompt.verificationUri) } },
+                                                    modifier = Modifier.heightIn(min = 40.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Authorize")
+                                                }
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                "Waiting for browser approval...",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            TextButton(
+                                                onClick = onCancelGitHubDeviceLogin,
+                                                modifier = Modifier.heightIn(min = 36.dp)
+                                            ) { Text("Cancel") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = githubTokenInput,
                         onValueChange = { githubTokenInput = it },
-                        label = { Text("GitHub Personal Access Token (repo + workflow)") },
+                        label = { Text("Or paste Personal Access Token (repo + workflow)") },
                         singleLine = true,
                         visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
@@ -155,7 +293,7 @@ fun ConnectorsPane(
                         ) {
                             Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (githubConnector?.isConnected == true) "Reconnect" else "Connect GitHub")
+                            Text(if (githubConnector?.isConnected == true) "Reconnect" else "Connect with PAT")
                         }
                         if (githubConnector?.isConnected == true) {
                             OutlinedButton(
@@ -221,6 +359,26 @@ fun ConnectorsPane(
                                     }
                                 }
                             }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("Real-Time Auto-Sync", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "Auto-push changes whenever AI edits files or you save",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.githubAutoSyncEnabled,
+                                onCheckedChange = onToggleGithubAutoSync,
+                                modifier = Modifier.testTag("github_autosync_switch")
+                            )
                         }
 
                         Row(
@@ -324,36 +482,49 @@ fun ConnectorsPane(
             }
         }
 
-        // MCP Servers & App Connectors Header
+        // MCP Servers & App Connectors Header + Category Filter
         item(key = "mcp_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text("MCP Servers & App Connectors", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "Connect MCP JSON-RPC servers or REST/Webhook apps — AI can call them via call_mcp",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Button(
-                    onClick = { showAddConnectorDialog = true },
-                    modifier = Modifier
-                        .heightIn(min = 44.dp)
-                        .testTag("add_connector_button"),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Add MCP / App")
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Canva, Google & MCP Hub", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "OAuth PKCE & MCP JSON-RPC apps — AI invokes them autonomously via call_mcp",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Button(
+                        onClick = { showAddConnectorDialog = true },
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .testTag("add_connector_button"),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add MCP / App")
+                    }
+                }
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("All", "Google & Canva", "MCP Servers", "Webhooks")) { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = cat },
+                            label = { Text(cat, style = MaterialTheme.typography.labelMedium) }
+                        )
+                    }
                 }
             }
         }
 
-        items(otherConnectors, key = { it.id }) { connector ->
+        items(filteredConnectors, key = { it.id }) { connector ->
+            val hasOAuth = OAuthConnectorService.oauthSpecs.containsKey(connector.id)
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(
@@ -386,7 +557,11 @@ fun ConnectorsPane(
                                     shape = RoundedCornerShape(6.dp)
                                 ) {
                                     Text(
-                                        text = if (connector.category == "MCP_SERVER") "MCP" else "APP",
+                                        text = when {
+                                            connector.category == "MCP_SERVER" -> "MCP"
+                                            hasOAuth -> "OAUTH"
+                                            else -> "APP"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
@@ -461,7 +636,13 @@ fun ConnectorsPane(
                         ) {
                             Icon(Icons.Rounded.Cable, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (connector.isConnected) "Configure / Retest" else "Connect & Test")
+                            Text(
+                                when {
+                                    connector.isConnected -> "Configure / Retest"
+                                    hasOAuth -> "Sign In / Token"
+                                    else -> "Connect & Test"
+                                }
+                            )
                         }
                     }
                 }
@@ -511,13 +692,62 @@ fun ConnectorsPane(
     }
 
     editingConnector?.let { target ->
+        val oauthSpec = remember(target.id) { OAuthConnectorService.oauthSpecs[target.id] }
+        val savedClientId = remember(target.id, settings.oauthClientIdsJson) {
+            runCatching { JSONObject(settings.oauthClientIdsJson).optString(target.id, "") }.getOrDefault("")
+        }
+        var oauthClientId by remember(target.id, savedClientId) { mutableStateOf(savedClientId) }
         var endpoint by remember(target.id) { mutableStateOf(target.endpointUrl) }
         var token by remember(target.id) { mutableStateOf(target.authToken) }
+
         AlertDialog(
             onDismissRequest = { editingConnector = null },
             title = { Text("Connect ${target.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (oauthSpec != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    "Browser Sign-In (OAuth 2.0 PKCE)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                OutlinedTextField(
+                                    value = oauthClientId,
+                                    onValueChange = { oauthClientId = it },
+                                    label = { Text(oauthSpec.clientIdHint) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Button(
+                                    onClick = {
+                                        onStartPkceOAuth(target.id, oauthClientId)
+                                        editingConnector = null
+                                    },
+                                    enabled = oauthClientId.isNotBlank(),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Sign in with ${oauthSpec.displayName}")
+                                }
+                                Text(
+                                    "Redirect URI: ${OAuthConnectorService.REDIRECT_URI}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = endpoint,
                         onValueChange = { endpoint = it },
@@ -528,7 +758,7 @@ fun ConnectorsPane(
                     OutlinedTextField(
                         value = token,
                         onValueChange = { token = it },
-                        label = { Text("Bearer Token / API Key (optional)") },
+                        label = { Text("Or Bearer Token / API Key") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth()

@@ -186,7 +186,7 @@ fun DashboardScreen(
                 item {
                     QuickActionPill(
                         icon = Icons.Rounded.FolderOpen,
-                        label = "Air Files (${files.count { !it.isDirectory }})",
+                        label = "Files (${files.count { !it.isDirectory }})",
                         accent = MaterialTheme.colorScheme.primary,
                         onClick = { onNavigate(NexusSection.FILES) }
                     )

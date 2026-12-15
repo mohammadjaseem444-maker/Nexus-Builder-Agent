@@ -15,14 +15,19 @@ import com.example.data.ai.AiRepository
 import com.example.data.ai.AiRepositoryImpl
 import com.example.data.ai.AiRequest
 import com.example.data.ai.AppRuntimeTester
+import com.example.data.ai.ChatTimelineSegment
 import com.example.data.ai.RuntimeTestResult
+import com.example.data.ai.ToolExecutionLog
 import com.example.data.ai.ToolExecutor
 import com.example.data.ai.WebSearchService
 import com.example.data.ai.WebSource
 import com.example.data.connectors.GitHubConnectorService
+import com.example.data.connectors.GitHubDeviceCodeInfo
 import com.example.data.connectors.GitHubRepoItem
 import com.example.data.connectors.GitHubWorkflowStatus
 import com.example.data.connectors.McpClientService
+import com.example.data.connectors.OAuthConnectorService
+import com.example.data.connectors.PendingPkceSession
 import com.example.data.linux.LinuxDistroProfile
 import com.example.data.linux.LinuxEngine
 import com.example.data.local.ActivityMetricEntity
@@ -39,6 +44,7 @@ import com.example.data.local.WorkspaceManager
 import com.example.data.preferences.NexusPreferences
 import com.example.data.preferences.NexusSettings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -69,6 +75,20 @@ data class RamTelemetry(
     val isLowRamDevice: Boolean = false
 )
 
+data class StreamingTurnState(
+    val providerName: String,
+    val modelName: String,
+    val thinkingText: String = "",
+    val isThinkingActive: Boolean = false,
+    val thinkingStartedAtMs: Long = System.currentTimeMillis(),
+    val thinkingDurationMs: Long = 0L,
+    val completedSegments: List<ChatTimelineSegment> = emptyList(),
+    val currentNarrationText: String = "",
+    val pendingToolPreview: String? = null,
+    val activeRunningTool: ToolExecutionLog? = null,
+    val statusLabel: String = ""
+)
+
 class NexusViewModel(application: Application) : AndroidViewModel(application) {
     private val context = application.applicationContext
     private val dao = NexusDatabase.getInstance(context).nexusDao()
@@ -78,9 +98,20 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     private val webSearchService = WebSearchService()
     private val appRuntimeTester = AppRuntimeTester(context, workspaceManager)
     private val mcpClientService = McpClientService()
+    private val oauthConnectorService = OAuthConnectorService()
     private val gitHubService = GitHubConnectorService(workspaceManager)
-    private val toolExecutor = ToolExecutor(workspaceManager, linuxEngine, webSearchService, dao, appRuntimeTester, mcpClientService)
+    private val toolExecutor = ToolExecutor(
+        workspaceManager = workspaceManager,
+        linuxEngine = linuxEngine,
+        webSearchService = webSearchService,
+        dao = dao,
+        appRuntimeTester = appRuntimeTester,
+        mcpClientService = mcpClientService,
+        oauthConnectorService = oauthConnectorService
+    )
     private val aiRepository: AiRepository = AiRepositoryImpl()
+    private var githubDevicePollJob: Job? = null
+    private var pendingPkceSession: PendingPkceSession? = null
 
     val settings: StateFlow<NexusSettings> = prefs.settingsFlow.stateIn(
         viewModelScope,
@@ -186,6 +217,12 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     private val _isSyncingConnector = MutableStateFlow(false)
     val isSyncingConnector: StateFlow<Boolean> = _isSyncingConnector.asStateFlow()
 
+    private val _streamingTurn = MutableStateFlow<StreamingTurnState?>(null)
+    val streamingTurn: StateFlow<StreamingTurnState?> = _streamingTurn.asStateFlow()
+
+    private val _githubDevicePrompt = MutableStateFlow<GitHubDeviceCodeInfo?>(null)
+    val githubDevicePrompt: StateFlow<GitHubDeviceCodeInfo?> = _githubDevicePrompt.asStateFlow()
+
     val distros: List<LinuxDistroProfile> = linuxEngine.distros
     val isTermuxInstalled: Boolean get() = linuxEngine.isTermuxInstalled()
 
@@ -194,9 +231,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
             if (dao.getProviderCount() == 0 || dao.getProviderById("gemini") == null) {
                 dao.insertProvidersIgnore(AiRepositoryImpl.defaultProviders())
             }
-            if (dao.getConnectorCount() == 0) {
-                dao.insertConnectorsIgnore(McpClientService.defaultConnectors())
-            }
+            dao.insertConnectorsIgnore(McpClientService.defaultConnectors())
             val savedGithubRepo = runCatching {
                 val gh = dao.getConnectorById("github")
                 if (gh != null) JSONObject(gh.configJson).optString("selectedRepo") else ""
@@ -267,7 +302,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
             val wsList = workspaceManager.listWorkspaces()
             _workspaces.value = wsList
             val currentWs = settings.value.activeWorkspace
-            val targetWs = if (wsList.contains(currentWs)) currentWs else wsList.firstOrNull() ?: "saas-starter"
+            val targetWs = if (wsList.contains(currentWs)) currentWs else wsList.firstOrNull() ?: "my-app"
             if (targetWs != currentWs) {
                 prefs.setActiveWorkspace(targetWs)
             }
@@ -380,14 +415,18 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
             refreshWorkspacesAndFiles()
-            _statusBanner.value = "Saved $path"
+            if (settings.value.githubAutoSyncEnabled) {
+                autoSyncWorkspaceToGitHubQuietly(ws, "Update $path from Nexus Builder")
+            } else {
+                _statusBanner.value = "Saved $path"
+            }
         }
     }
 
     fun createNewFile(relativePath: String) {
         viewModelScope.launch {
             val ws = settings.value.activeWorkspace
-            workspaceManager.writeFile(ws, relativePath, "// Created in Nexus Air File Manager\n")
+            workspaceManager.writeFile(ws, relativePath, "// Created in Nexus Files\n")
             refreshWorkspacesAndFiles()
             openFile(relativePath)
         }
@@ -589,7 +628,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
         if (clean.isBlank() || _isAiGenerating.value) return
         viewModelScope.launch {
             _isAiGenerating.value = true
-            _liveAgentStatus.value = "Preparing workspace & context..."
+            _liveAgentStatus.value = "Connecting to AI..."
             val start = System.currentTimeMillis()
             val s = settings.value
             val sessionId = ensureActiveChatSession(s.activeWorkspace)
@@ -612,6 +651,14 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                 val provider = dao.getProviderById(s.activeProviderId)
                     ?: AiRepositoryImpl.defaultProviders().first()
 
+                _streamingTurn.value = StreamingTurnState(
+                    providerName = provider.name,
+                    modelName = s.activeModel,
+                    isThinkingActive = s.thinkingModeEnabled,
+                    thinkingStartedAtMs = System.currentTimeMillis(),
+                    statusLabel = if (s.webSearchEnabled) "Searching live web..." else "Streaming response..."
+                )
+
                 val allWebSources = mutableListOf<WebSource>()
                 if (s.webSearchEnabled) {
                     _liveAgentStatus.value = "Searching live web..."
@@ -627,7 +674,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 var filesSummary = workspaceManager.listFiles(s.activeWorkspace)
-                    .take(30)
+                    .take(35)
                     .joinToString("\n") { if (it.isDirectory) "- ${it.relativePath}/" else "- ${it.relativePath} (${it.sizeBytes}B)" }
 
                 val connectedSummary = dao.observeConnectors().first()
@@ -639,7 +686,8 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                     .map { it.role to it.content }
                     .toMutableList()
 
-                val allToolLogs = mutableListOf<com.example.data.ai.ToolExecutionLog>()
+                val allToolLogs = mutableListOf<ToolExecutionLog>()
+                val timelineSegments = mutableListOf<ChatTimelineSegment>()
                 val thoughtParts = mutableListOf<String>()
                 val responseParts = mutableListOf<String>()
                 var currentTurnPrompt = clean
@@ -647,16 +695,28 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                 var lastUsedProvider = provider.name
                 var lastUsedModel = s.activeModel
                 var lastIsSample = false
+                var anyWorkspaceFilesModified = false
 
                 val maxAgentSteps = if (s.alwaysToolsEnabled) 6 else 1
                 for (step in 1..maxAgentSteps) {
-                    _liveAgentStatus.value = if (s.alwaysToolsEnabled) {
-                        "Agent Step $step/$maxAgentSteps • ${provider.name}..."
+                    val stepStatus = if (s.alwaysToolsEnabled) {
+                        "Step $step • ${provider.name}..."
                     } else {
-                        "Generating with ${provider.name}..."
+                        "Streaming ${provider.name}..."
                     }
+                    _liveAgentStatus.value = stepStatus
+                    _streamingTurn.value = _streamingTurn.value?.copy(
+                        currentNarrationText = "",
+                        pendingToolPreview = null,
+                        activeRunningTool = null,
+                        statusLabel = stepStatus
+                    )
 
-                    val aiResp = aiRepository.generate(
+                    val stepThoughtBuf = StringBuilder()
+                    val stepRawTextBuf = StringBuilder()
+                    var lastUiEmitMs = 0L
+
+                    val aiResp = aiRepository.streamGenerate(
                         provider = provider,
                         request = AiRequest(
                             prompt = currentTurnPrompt,
@@ -672,52 +732,120 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                             attachments = currentTurnAttachments,
                             modelOverride = s.activeModel
                         )
-                    )
+                    ) { thoughtDelta, textDelta ->
+                        if (thoughtDelta.isNotEmpty()) stepThoughtBuf.append(thoughtDelta)
+                        if (textDelta.isNotEmpty()) stepRawTextBuf.append(textDelta)
+                        val now = System.currentTimeMillis()
+                        if (now - lastUiEmitMs >= 32L || textDelta.contains('\n') || thoughtDelta.contains('\n')) {
+                            lastUiEmitMs = now
+                            val prev = _streamingTurn.value
+                            val combinedThought = buildString {
+                                if (thoughtParts.isNotEmpty()) {
+                                    append(thoughtParts.joinToString("\n\n"))
+                                    if (stepThoughtBuf.isNotEmpty()) append("\n\n")
+                                }
+                                append(stepThoughtBuf)
+                            }
+                            val (displayNarration, partialTool) = toolExecutor.stripToolTagsForDisplay(stepRawTextBuf.toString())
+                            val stillThinking = stepRawTextBuf.isEmpty() && stepThoughtBuf.isNotEmpty()
+                            val thinkDur = if (!stillThinking && prev != null && prev.thinkingDurationMs == 0L && combinedThought.isNotBlank()) {
+                                (now - prev.thinkingStartedAtMs).coerceAtLeast(100L)
+                            } else prev?.thinkingDurationMs ?: 0L
+
+                            _streamingTurn.value = prev?.copy(
+                                thinkingText = combinedThought,
+                                isThinkingActive = stillThinking,
+                                thinkingDurationMs = thinkDur,
+                                currentNarrationText = displayNarration,
+                                pendingToolPreview = partialTool
+                            )
+                        }
+                    }
+
                     lastUsedProvider = aiResp.providerUsed
                     lastUsedModel = aiResp.modelUsed
                     lastIsSample = aiResp.isSamplePlaceholder
                     if (aiResp.thinkingTrace.isNotBlank()) {
-                        thoughtParts.add("Step $step: ${aiResp.thinkingTrace}")
+                        thoughtParts.add(if (step > 1) "Step $step:\n${aiResp.thinkingTrace}" else aiResp.thinkingTrace)
                     }
 
+                    val fullThought = thoughtParts.joinToString("\n\n")
+                    val curThinkDur = _streamingTurn.value?.let { st ->
+                        if (st.thinkingDurationMs > 0L) st.thinkingDurationMs
+                        else if (fullThought.isNotBlank()) (System.currentTimeMillis() - st.thinkingStartedAtMs).coerceAtLeast(100L)
+                        else 0L
+                    } ?: 0L
+                    _streamingTurn.value = _streamingTurn.value?.copy(
+                        thinkingText = fullThought,
+                        isThinkingActive = false,
+                        thinkingDurationMs = curThinkDur,
+                        pendingToolPreview = null
+                    )
+
                     if (s.alwaysToolsEnabled && toolExecutor.hasToolCalls(aiResp.text)) {
-                        _liveAgentStatus.value = if (s.planModeEnabled) {
-                            "Step $step/$maxAgentSteps • Inspecting for plan..."
-                        } else {
-                            "Step $step/$maxAgentSteps • Running tools & app self-test..."
-                        }
                         val batch = toolExecutor.parseAndExecuteTools(
                             aiRawResponse = aiResp.text,
                             workspace = s.activeWorkspace,
                             distroId = s.activeDistroId,
-                            readOnlyMode = s.planModeEnabled
+                            readOnlyMode = s.planModeEnabled,
+                            onToolEvent = { _, _, log ->
+                                if (log.status == "RUNNING") {
+                                    _liveAgentStatus.value = "Running ${log.toolName}(${log.target})..."
+                                    _streamingTurn.value = _streamingTurn.value?.copy(
+                                        activeRunningTool = log,
+                                        statusLabel = "Running ${log.toolName}..."
+                                    )
+                                } else {
+                                    _streamingTurn.value = _streamingTurn.value?.copy(
+                                        activeRunningTool = null
+                                    )
+                                }
+                            },
+                            onWorkspaceModified = { changedPath ->
+                                refreshWorkspacesAndFiles()
+                                if (changedPath.isNotBlank() && changedPath == _selectedFilePath.value) {
+                                    openFile(changedPath)
+                                }
+                            }
                         )
                         allToolLogs.addAll(batch.logs)
+                        timelineSegments.addAll(batch.timelineSegments)
                         allWebSources.addAll(batch.webSources)
+                        if (batch.modifiedFiles) anyWorkspaceFilesModified = true
                         if (batch.cleanedResponse.isNotBlank()) {
                             responseParts.add(batch.cleanedResponse)
                         }
+
+                        _streamingTurn.value = _streamingTurn.value?.copy(
+                            completedSegments = timelineSegments.toList(),
+                            currentNarrationText = "",
+                            activeRunningTool = null
+                        )
+
                         filesSummary = workspaceManager.listFiles(s.activeWorkspace)
-                            .take(30)
+                            .take(35)
                             .joinToString("\n") { if (it.isDirectory) "- ${it.relativePath}/" else "- ${it.relativePath} (${it.sizeBytes}B)" }
 
                         if (batch.needsFollowUpTurn && step < maxAgentSteps && batch.toolResultPromptBlock.isNotBlank()) {
                             baseHistory.add("user" to currentTurnPrompt)
                             baseHistory.add("assistant" to aiResp.text)
-                            currentTurnPrompt = "Tool execution results:\n${batch.toolResultPromptBlock}\n\nInspect results, fix any errors if FAILED, or provide your final verified summary."
+                            currentTurnPrompt = "Tool execution results:\n${batch.toolResultPromptBlock}\n\nBriefly tell the user what changed/resulted, run the next step or `run_app_test`/`scan_errors` if needed, or conclude with a clean final Summary."
                             currentTurnAttachments = emptyList()
                             continue
                         } else {
                             break
                         }
                     } else {
-                        if (aiResp.text.isNotBlank()) responseParts.add(aiResp.text)
+                        if (aiResp.text.isNotBlank()) {
+                            responseParts.add(aiResp.text)
+                            timelineSegments.add(ChatTimelineSegment(kind = "text", text = aiResp.text))
+                        }
                         break
                     }
                 }
 
                 val finalContent = responseParts.joinToString("\n\n").ifBlank {
-                    "Completed ${allToolLogs.size} tool action(s) in workspace '${s.activeWorkspace}'."
+                    "Completed ${allToolLogs.size} action(s) in '${s.activeWorkspace}'."
                 }
                 val distinctSources = allWebSources.distinctBy { it.url }
 
@@ -730,7 +858,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                         thinkingTrace = thoughtParts.joinToString("\n\n"),
                         providerName = lastUsedProvider,
                         modelName = lastUsedModel,
-                        toolLogsJson = ToolExecutor.serializeLogs(allToolLogs),
+                        toolLogsJson = ToolExecutor.serializeLogsAndTimeline(allToolLogs, timelineSegments),
                         webSourcesJson = ToolExecutor.serializeSources(distinctSources),
                         isSamplePlaceholder = lastIsSample
                     )
@@ -749,6 +877,9 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 )
                 refreshWorkspacesAndFiles()
+                if (anyWorkspaceFilesModified && s.githubAutoSyncEnabled) {
+                    autoSyncWorkspaceToGitHubQuietly(s.activeWorkspace, "Nexus AI: ${clean.take(48)}")
+                }
             } catch (e: Exception) {
                 dao.insertChatMessage(
                     ChatMessageEntity(
@@ -771,6 +902,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 )
             } finally {
+                _streamingTurn.value = null
                 _liveAgentStatus.value = null
                 _isAiGenerating.value = false
             }
@@ -1044,6 +1176,104 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteConnector(id: String) {
         viewModelScope.launch {
             if (id != "github") dao.deleteConnector(id)
+        }
+    }
+
+    fun toggleGithubAutoSync(enabled: Boolean) {
+        viewModelScope.launch { prefs.setGithubAutoSync(enabled) }
+    }
+
+    fun startGitHubOneTapLogin(clientId: String, onOpenUrl: (String) -> Unit) {
+        if (_isSyncingConnector.value) return
+        githubDevicePollJob?.cancel()
+        viewModelScope.launch {
+            _isSyncingConnector.value = true
+            try {
+                prefs.setGithubOAuthClientId(clientId)
+                val info = oauthConnectorService.startGitHubDeviceFlow(clientId)
+                _githubDevicePrompt.value = info
+                onOpenUrl(info.verificationUri)
+                githubDevicePollJob = viewModelScope.launch {
+                    try {
+                        val token = oauthConnectorService.pollGitHubDeviceToken(
+                            clientId = clientId,
+                            deviceCode = info.deviceCode,
+                            intervalSec = info.intervalSec,
+                            expiresInSec = info.expiresInSec
+                        )
+                        _githubDevicePrompt.value = null
+                        connectGitHub(token)
+                    } catch (e: Exception) {
+                        _githubDevicePrompt.value = null
+                        _statusBanner.value = e.message ?: "GitHub 1-tap login cancelled"
+                    }
+                }
+            } catch (e: Exception) {
+                _statusBanner.value = e.message ?: "Could not start GitHub Device Flow"
+            } finally {
+                _isSyncingConnector.value = false
+            }
+        }
+    }
+
+    fun cancelGitHubDeviceLogin() {
+        githubDevicePollJob?.cancel()
+        _githubDevicePrompt.value = null
+    }
+
+    fun startConnectorPkceOAuth(connectorId: String, clientId: String, onOpenUrl: (String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                prefs.saveOAuthClientId(connectorId, clientId)
+                val (session, url) = oauthConnectorService.createPkceRequest(connectorId, clientId)
+                pendingPkceSession = session
+                onOpenUrl(url)
+            } catch (e: Exception) {
+                _statusBanner.value = e.message ?: "Could not start OAuth sign-in"
+            }
+        }
+    }
+
+    fun handleOAuthRedirectUri(uri: Uri?) {
+        if (uri == null || uri.scheme != "nexusbuilder" || uri.host != "oauth") return
+        val error = uri.getQueryParameter("error")
+        if (!error.isNullOrBlank()) {
+            _statusBanner.value = "OAuth cancelled: $error"
+            pendingPkceSession = null
+            return
+        }
+        val code = uri.getQueryParameter("code") ?: return
+        val state = uri.getQueryParameter("state")
+        val session = pendingPkceSession ?: return
+        if (state != session.state) {
+            _statusBanner.value = "OAuth state mismatch"
+            return
+        }
+        pendingPkceSession = null
+        viewModelScope.launch {
+            _isSyncingConnector.value = true
+            try {
+                val accessToken = oauthConnectorService.exchangePkceCode(session, code)
+                val connector = dao.getConnectorById(session.connectorId) ?: return@launch
+                testAndConnectConnector(connector, connector.endpointUrl, accessToken)
+            } catch (e: Exception) {
+                _statusBanner.value = e.message ?: "OAuth token exchange failed"
+            } finally {
+                _isSyncingConnector.value = false
+            }
+        }
+    }
+
+    private suspend fun autoSyncWorkspaceToGitHubQuietly(workspaceName: String, message: String) {
+        val gh = dao.getConnectorById("github") ?: return
+        val repo = _selectedGithubRepo.value
+        if (!gh.isConnected || gh.authToken.isBlank() || repo.isBlank()) return
+        runCatching {
+            val count = gitHubService.pushWorkspaceFiles(gh.authToken, repo, workspaceName, message)
+            _githubWorkflowStatus.value = gitHubService.fetchActionsAndRelease(gh.authToken, repo)
+            _statusBanner.value = "Synced $count file(s) -> $repo"
+        }.onFailure {
+            _statusBanner.value = "Auto-sync skipped: ${it.message}"
         }
     }
 

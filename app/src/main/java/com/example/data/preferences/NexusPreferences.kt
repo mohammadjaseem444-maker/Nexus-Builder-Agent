@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.map
 private val Context.nexusDataStore by preferencesDataStore(name = "nexus_settings")
 
 data class NexusSettings(
-    val activeWorkspace: String = "saas-starter",
+    val activeWorkspace: String = "my-app",
     val activeProviderId: String = "gemini",
     val activeModel: String = "gemini-2.5-flash",
     val activeDistroId: String = "alpine",
@@ -22,7 +22,10 @@ data class NexusSettings(
     val lowRamModeEnabled: Boolean = true,
     val darkThemeEnabled: Boolean = true,
     val buildTargetPreset: String = "Full-Stack SaaS",
-    val activeSessionId: Long = 1L
+    val activeSessionId: Long = 1L,
+    val githubAutoSyncEnabled: Boolean = false,
+    val githubOAuthClientId: String = "",
+    val oauthClientIdsJson: String = "{}"
 )
 
 class NexusPreferences(private val context: Context) {
@@ -39,11 +42,14 @@ class NexusPreferences(private val context: Context) {
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val BUILD_TARGET = stringPreferencesKey("build_target")
         val ACTIVE_SESSION_ID = androidx.datastore.preferences.core.longPreferencesKey("active_session_id")
+        val GITHUB_AUTO_SYNC = booleanPreferencesKey("github_auto_sync")
+        val GITHUB_OAUTH_CLIENT_ID = stringPreferencesKey("github_oauth_client_id")
+        val OAUTH_CLIENT_IDS_JSON = stringPreferencesKey("oauth_client_ids_json")
     }
 
     val settingsFlow: Flow<NexusSettings> = context.nexusDataStore.data.map { prefs ->
         NexusSettings(
-            activeWorkspace = prefs[Keys.ACTIVE_WORKSPACE] ?: "saas-starter",
+            activeWorkspace = prefs[Keys.ACTIVE_WORKSPACE] ?: "my-app",
             activeProviderId = prefs[Keys.ACTIVE_PROVIDER_ID] ?: "gemini",
             activeModel = prefs[Keys.ACTIVE_MODEL] ?: "gemini-2.5-flash",
             activeDistroId = prefs[Keys.ACTIVE_DISTRO_ID] ?: "alpine",
@@ -54,7 +60,10 @@ class NexusPreferences(private val context: Context) {
             lowRamModeEnabled = prefs[Keys.LOW_RAM_MODE] ?: true,
             darkThemeEnabled = prefs[Keys.DARK_THEME] ?: true,
             buildTargetPreset = prefs[Keys.BUILD_TARGET] ?: "Full-Stack SaaS",
-            activeSessionId = prefs[Keys.ACTIVE_SESSION_ID] ?: 1L
+            activeSessionId = prefs[Keys.ACTIVE_SESSION_ID] ?: 1L,
+            githubAutoSyncEnabled = prefs[Keys.GITHUB_AUTO_SYNC] ?: false,
+            githubOAuthClientId = prefs[Keys.GITHUB_OAUTH_CLIENT_ID] ?: "",
+            oauthClientIdsJson = prefs[Keys.OAUTH_CLIENT_IDS_JSON] ?: "{}"
         )
     }
 
@@ -103,5 +112,22 @@ class NexusPreferences(private val context: Context) {
 
     suspend fun setActiveSessionId(sessionId: Long) {
         context.nexusDataStore.edit { it[Keys.ACTIVE_SESSION_ID] = sessionId }
+    }
+
+    suspend fun setGithubAutoSync(enabled: Boolean) {
+        context.nexusDataStore.edit { it[Keys.GITHUB_AUTO_SYNC] = enabled }
+    }
+
+    suspend fun setGithubOAuthClientId(clientId: String) {
+        context.nexusDataStore.edit { it[Keys.GITHUB_OAUTH_CLIENT_ID] = clientId.trim() }
+    }
+
+    suspend fun saveOAuthClientId(connectorId: String, clientId: String) {
+        context.nexusDataStore.edit { prefs ->
+            val obj = runCatching { org.json.JSONObject(prefs[Keys.OAUTH_CLIENT_IDS_JSON] ?: "{}") }
+                .getOrDefault(org.json.JSONObject())
+            obj.put(connectorId, clientId.trim())
+            prefs[Keys.OAUTH_CLIENT_IDS_JSON] = obj.toString()
+        }
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.connectors.GitHubDeviceCodeInfo
 import com.example.data.connectors.GitHubRepoItem
 import com.example.data.connectors.GitHubWorkflowStatus
 import com.example.data.local.AiProviderEntity
@@ -34,6 +35,7 @@ fun ProvidersScreen(
     githubRepos: List<GitHubRepoItem>,
     selectedGithubRepo: String,
     githubWorkflowStatus: GitHubWorkflowStatus?,
+    githubDevicePrompt: GitHubDeviceCodeInfo?,
     isSyncingConnector: Boolean,
     ram: RamTelemetry,
     onSelectProvider: (AiProviderEntity, String) -> Unit,
@@ -43,11 +45,15 @@ fun ProvidersScreen(
     onToggleLowRam: (Boolean) -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
     onConnectGitHub: (String) -> Unit,
+    onStartGitHubOneTap: (String) -> Unit,
+    onCancelGitHubDeviceLogin: () -> Unit,
+    onToggleGithubAutoSync: (Boolean) -> Unit,
     onSelectGitHubRepo: (String) -> Unit,
     onCreateGitHubRepo: (String, Boolean) -> Unit,
     onPushWorkspaceToGitHub: (Boolean) -> Unit,
     onRefreshGitHubBuildStatus: () -> Unit,
     onTestConnectConnector: (ConnectorEntity, String, String) -> Unit,
+    onStartPkceOAuth: (String, String) -> Unit,
     onAddCustomConnector: (String, String, String, String, String) -> Unit,
     onDeleteConnector: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -77,18 +83,24 @@ fun ProvidersScreen(
 
         if (selectedTab == 1) {
             ConnectorsPane(
+                settings = settings,
                 activeWorkspace = settings.activeWorkspace,
                 connectors = connectors,
                 githubRepos = githubRepos,
                 selectedGithubRepo = selectedGithubRepo,
                 githubWorkflowStatus = githubWorkflowStatus,
+                githubDevicePrompt = githubDevicePrompt,
                 isSyncingConnector = isSyncingConnector,
                 onConnectGitHub = onConnectGitHub,
+                onStartGitHubOneTap = onStartGitHubOneTap,
+                onCancelGitHubDeviceLogin = onCancelGitHubDeviceLogin,
+                onToggleGithubAutoSync = onToggleGithubAutoSync,
                 onSelectGitHubRepo = onSelectGitHubRepo,
                 onCreateGitHubRepo = onCreateGitHubRepo,
                 onPushWorkspaceToGitHub = onPushWorkspaceToGitHub,
                 onRefreshGitHubBuildStatus = onRefreshGitHubBuildStatus,
                 onTestConnectConnector = onTestConnectConnector,
+                onStartPkceOAuth = onStartPkceOAuth,
                 onAddCustomConnector = onAddCustomConnector,
                 onDeleteConnector = onDeleteConnector,
                 modifier = Modifier.weight(1f)

@@ -171,9 +171,54 @@ class McpClientService {
                 id = "github",
                 name = "GitHub Connect",
                 category = "GITHUB",
-                description = "Push projects to GitHub, create repos & track automatic APK builds",
+                description = "1-tap GitHub OAuth or PAT, real-time auto-sync & automatic APK builds",
                 endpointUrl = "https://api.github.com",
-                statusText = "Add GitHub PAT to connect"
+                statusText = "Sign in with GitHub or paste PAT"
+            ),
+            ConnectorEntity(
+                id = "app_canva",
+                name = "Canva Connect",
+                category = "APP_CONNECTOR",
+                description = "Connect Canva designs via OAuth PKCE (`list_designs`, `create_design`)",
+                endpointUrl = "https://api.canva.com/rest/v1/users/me",
+                statusText = "OAuth PKCE / Token ready",
+                toolsSummary = "Tools: list_designs, get_design, create_design"
+            ),
+            ConnectorEntity(
+                id = "app_gmail",
+                name = "Gmail",
+                category = "APP_CONNECTOR",
+                description = "Read & search Gmail threads via Google OAuth PKCE",
+                endpointUrl = "https://gmail.googleapis.com/gmail/v1/users/me/profile",
+                statusText = "Google OAuth PKCE ready",
+                toolsSummary = "Tools: list_messages, read_message"
+            ),
+            ConnectorEntity(
+                id = "app_gdrive",
+                name = "Google Drive",
+                category = "APP_CONNECTOR",
+                description = "List & save docs/notes inside Google Drive",
+                endpointUrl = "https://www.googleapis.com/drive/v3/about?fields=user",
+                statusText = "Google OAuth PKCE ready",
+                toolsSummary = "Tools: list_files, create_note"
+            ),
+            ConnectorEntity(
+                id = "app_gtasks",
+                name = "Google Tasks & Notes",
+                category = "APP_CONNECTOR",
+                description = "Sync personal checklists & notes (official personal Google Notes/Tasks API)",
+                endpointUrl = "https://tasks.googleapis.com/tasks/v1/users/@me/lists",
+                statusText = "Google OAuth PKCE ready",
+                toolsSummary = "Tools: list_notes, create_note, list_tasks, create_task"
+            ),
+            ConnectorEntity(
+                id = "app_gcalendar",
+                name = "Google Calendar",
+                category = "APP_CONNECTOR",
+                description = "View upcoming schedule & events via Google OAuth PKCE",
+                endpointUrl = "https://www.googleapis.com/calendar/v3/users/me/calendarList",
+                statusText = "Google OAuth PKCE ready",
+                toolsSummary = "Tools: list_events"
             ),
             ConnectorEntity(
                 id = "mcp_github",
@@ -181,6 +226,38 @@ class McpClientService {
                 category = "MCP_SERVER",
                 description = "Remote Model Context Protocol server for GitHub issues, PRs & code search",
                 endpointUrl = "https://api.githubcopilot.com/mcp/",
+                statusText = "Ready to test & discover tools"
+            ),
+            ConnectorEntity(
+                id = "mcp_notion",
+                name = "Notion MCP",
+                category = "MCP_SERVER",
+                description = "Read & create Notion workspace pages and notes via Remote MCP",
+                endpointUrl = "https://mcp.notion.com/mcp",
+                statusText = "Ready to test & discover tools"
+            ),
+            ConnectorEntity(
+                id = "mcp_figma",
+                name = "Figma MCP",
+                category = "MCP_SERVER",
+                description = "Inspect Figma frames, tokens & UI specs via Remote MCP",
+                endpointUrl = "https://mcp.figma.com/mcp",
+                statusText = "Ready to test & discover tools"
+            ),
+            ConnectorEntity(
+                id = "mcp_linear",
+                name = "Linear MCP",
+                category = "MCP_SERVER",
+                description = "Manage Linear issues, sprints & roadmaps via Remote MCP",
+                endpointUrl = "https://mcp.linear.app/mcp",
+                statusText = "Ready to test & discover tools"
+            ),
+            ConnectorEntity(
+                id = "mcp_slack",
+                name = "Slack MCP",
+                category = "MCP_SERVER",
+                description = "Search & post Slack channel updates via Remote MCP",
+                endpointUrl = "https://mcp.slack.com/mcp",
                 statusText = "Ready to test & discover tools"
             ),
             ConnectorEntity(
@@ -203,7 +280,7 @@ class McpClientService {
                 id = "app_webhook",
                 name = "Custom Webhook / API App",
                 category = "APP_CONNECTOR",
-                description = "Connect Vercel, Discord, Slack, n8n or any REST webhook",
+                description = "Connect Vercel, Discord, n8n or any REST webhook",
                 endpointUrl = "https://httpbin.org/get",
                 statusText = "Ready to ping & connect"
             )

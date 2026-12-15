@@ -24,13 +24,17 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ai.AiAttachment
+import com.example.data.ai.ChatTimelineSegment
+import com.example.data.ai.ToolExecutionLog
 import com.example.data.ai.ToolExecutor
 import com.example.data.local.AiProviderEntity
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.ChatSessionEntity
 import com.example.data.preferences.NexusSettings
+import com.example.ui.StreamingTurnState
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.NexusSemanticColors
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,6 +46,7 @@ fun AiStudioScreen(
     attachments: List<AiAttachment>,
     isGenerating: Boolean,
     liveAgentStatus: String?,
+    streamingTurn: StreamingTurnState?,
     onSelectProvider: (AiProviderEntity, String) -> Unit,
     onSelectModelInChat: (String) -> Unit,
     onOpenProvidersTab: () -> Unit,
@@ -88,9 +93,14 @@ fun AiStudioScreen(
         "General Chat"
     )
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(
+        messages.size,
+        streamingTurn?.completedSegments?.size,
+        streamingTurn?.currentNarrationText?.length
+    ) {
+        val totalItems = messages.size + if (streamingTurn != null || isGenerating) 1 else 0
+        if (totalItems > 0) {
+            listState.scrollToItem((totalItems - 1).coerceAtLeast(0))
         }
     }
 
@@ -106,7 +116,6 @@ fun AiStudioScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Provider horizontal chips
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -130,7 +139,6 @@ fun AiStudioScreen(
                     }
                 }
 
-                // Direct In-Chat Model Switcher + Target + Thinking + Web Search + Tools
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -232,7 +240,7 @@ fun AiStudioScreen(
                         FilterChip(
                             selected = settings.alwaysToolsEnabled,
                             onClick = { onToggleAlwaysTools(!settings.alwaysToolsEnabled) },
-                            label = { Text("11 AI Tools") },
+                            label = { Text("14 AI Tools") },
                             leadingIcon = { Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(16.dp)) },
                             modifier = Modifier.testTag("toggle_always_tools")
                         )
@@ -275,7 +283,6 @@ fun AiStudioScreen(
                     }
                 }
 
-                // Helpful API key prompt if current provider key isn't entered yet
                 if (activeProvider != null && activeProvider.apiKey.isBlank()) {
                     Surface(
                         modifier = Modifier
@@ -324,7 +331,7 @@ fun AiStudioScreen(
             contentPadding = PaddingValues(vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (messages.isEmpty()) {
+            if (messages.isEmpty() && !isGenerating) {
                 item(key = "studio_empty") {
                     StudioWelcomeStarter(
                         onQuickPrompt = { prompt -> onSendPrompt(prompt) }
@@ -332,7 +339,7 @@ fun AiStudioScreen(
                 }
             } else {
                 items(messages, key = { it.id }) { msg ->
-                    val isLatestAssistant = msg.role != "user" && msg.id == messages.lastOrNull()?.id
+                    val isLatestAssistant = !isGenerating && msg.role != "user" && msg.id == messages.lastOrNull()?.id
                     ChatMessageCard(
                         msg = msg,
                         showApprovePlan = isLatestAssistant && settings.planModeEnabled,
@@ -344,7 +351,11 @@ fun AiStudioScreen(
                 }
             }
 
-            if (isGenerating) {
+            if (isGenerating && streamingTurn != null) {
+                item(key = "live_streaming_turn") {
+                    StreamingAssistantCard(state = streamingTurn)
+                }
+            } else if (isGenerating) {
                 item(key = "generating_indicator") {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -489,24 +500,27 @@ fun AiStudioScreen(
     if (showToolsInfoDialog) {
         AlertDialog(
             onDismissRequest = { showToolsInfoDialog = false },
-            title = { Text("AI Studio Autonomous Tools (11)") },
+            title = { Text("Autonomous AI Tools (14)") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     val toolSpecs = listOf(
                         "list_files" to "Inspect workspace directory tree",
-                        "read_file" to "Read code files before editing",
+                        "create_folder" to "Create folders in real time",
+                        "read_file" to "Read any workspace file",
                         "write_file" to "Create or rewrite full files",
                         "replace_in_file" to "Patch targeted code blocks",
-                        "delete_file" to "Remove obsolete files",
+                        "rename_move_file" to "Rename or move files/folders",
+                        "delete_file" to "Remove obsolete files/folders",
                         "grep_code" to "Search symbols across workspace",
                         "run_linux" to "Execute shell/POSIX commands",
                         "scan_errors" to "Run live syntax & security checks",
                         "run_app_test" to "Launch & test app in live WebView",
                         "search_web" to "Fetch live web documentation",
-                        "call_mcp" to "Invoke connected GitHub/MCP server tools"
+                        "fetch_url" to "Read live HTTP/JSON endpoints",
+                        "call_mcp" to "Invoke GitHub/Canva/Google/MCP tools"
                     )
                     toolSpecs.forEach { (name, desc) ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(name, fontFamily = JetBrainsMonoFamily, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             Text("— $desc", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -653,6 +667,234 @@ fun AiStudioScreen(
 }
 
 @Composable
+private fun StreamingAssistantCard(state: StreamingTurnState) {
+    var thoughtExpanded by remember { mutableStateOf(true) }
+
+    LaunchedEffect(state.isThinkingActive, state.currentNarrationText.isNotEmpty()) {
+        if (!state.isThinkingActive && state.currentNarrationText.length > 40) {
+            thoughtExpanded = false
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.Start
+    ) {
+        Surface(
+            modifier = Modifier.widthIn(max = 560.dp),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${state.providerName} • ${state.modelName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = state.statusLabel.ifBlank { "Live" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+
+                // Live Thinking Block (streams live while thinking, collapses smoothly with summary!)
+                if (state.isThinkingActive || state.thinkingText.isNotBlank()) {
+                    val durLabel = if (state.thinkingDurationMs > 0L) {
+                        String.format(Locale.US, "Thought for %.1fs", state.thinkingDurationMs / 1000f)
+                    } else {
+                        "Thinking..."
+                    }
+                    ThinkingTraceAccordion(
+                        title = durLabel,
+                        isLiveThinking = state.isThinkingActive,
+                        thoughtText = state.thinkingText.ifBlank { "Analyzing prompt & workspace context..." },
+                        expanded = thoughtExpanded,
+                        onToggle = { thoughtExpanded = !thoughtExpanded }
+                    )
+                }
+
+                // Completed interleaved narration + tool cards so far
+                state.completedSegments.forEach { seg ->
+                    if (seg.kind == "text" && seg.text.isNotBlank()) {
+                        Text(
+                            text = seg.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    } else if (seg.kind == "tool" && seg.log != null) {
+                        InlineToolLogRow(seg.log)
+                    }
+                }
+
+                // Currently streaming narration (letter-by-letter from SSE!)
+                if (state.currentNarrationText.isNotBlank()) {
+                    Text(
+                        text = state.currentNarrationText + "▍",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                // Currently streaming or executing tool indicator
+                val runningLog = state.activeRunningTool ?: state.pendingToolPreview?.let {
+                    ToolExecutionLog("tool", it, "RUNNING", "Writing & preparing...")
+                }
+                if (runningLog != null) {
+                    InlineToolLogRow(runningLog)
+                } else if (state.currentNarrationText.isBlank() && state.completedSegments.isEmpty() && !state.isThinkingActive) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = state.statusLabel.ifBlank { "Connecting..." },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThinkingTraceAccordion(
+    title: String,
+    isLiveThinking: Boolean,
+    thoughtText: String,
+    expanded: Boolean,
+    onToggle: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onToggle),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f))
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isLiveThinking) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    } else {
+                        Icon(
+                            Icons.Rounded.Psychology,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                Icon(
+                    if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = "Toggle thinking trace",
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Text(
+                    text = thoughtText,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = JetBrainsMonoFamily,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineToolLogRow(log: ToolExecutionLog) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(
+            1.dp,
+            when (log.status) {
+                "RUNNING" -> MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                "SUCCESS" -> NexusSemanticColors.Success.copy(alpha = 0.35f)
+                else -> MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+            }
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            when (log.status) {
+                "RUNNING" -> CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                "SUCCESS" -> Icon(
+                    Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = NexusSemanticColors.Success,
+                    modifier = Modifier.size(15.dp)
+                )
+                else -> Icon(
+                    Icons.Rounded.Error,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${log.toolName}(${log.target})",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = JetBrainsMonoFamily,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (log.summary.isNotBlank()) {
+                    Text(
+                        text = log.summary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StudioWelcomeStarter(
     onQuickPrompt: (String) -> Unit
 ) {
@@ -713,6 +955,7 @@ private fun ChatMessageCard(
     val isUser = msg.role == "user"
     var showThought by remember(msg.id) { mutableStateOf(false) }
     val toolLogs = remember(msg.toolLogsJson) { ToolExecutor.deserializeLogs(msg.toolLogsJson) }
+    val timeline = remember(msg.toolLogsJson) { ToolExecutor.deserializeTimeline(msg.toolLogsJson) }
     val webSources = remember(msg.webSourcesJson) { ToolExecutor.deserializeSources(msg.webSourcesJson) }
 
     Column(
@@ -747,76 +990,38 @@ private fun ChatMessageCard(
                 }
 
                 if (msg.thinkingTrace.isNotBlank()) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { showThought = !showThought },
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Rounded.Psychology, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
-                                    Text("Thinking Process", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
-                                }
-                                Icon(
-                                    if (showThought) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = "Toggle thinking trace",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            AnimatedVisibility(visible = showThought) {
-                                Text(
-                                    text = msg.thinkingTrace,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = JetBrainsMonoFamily,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 6.dp)
-                                )
-                            }
-                        }
-                    }
+                    ThinkingTraceAccordion(
+                        title = "Thinking Summary",
+                        isLiveThinking = false,
+                        thoughtText = msg.thinkingTrace,
+                        expanded = showThought,
+                        onToggle = { showThought = !showThought }
+                    )
                 }
 
-                Text(
-                    text = msg.content,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                if (!isUser && timeline.isNotEmpty()) {
+                    timeline.forEach { seg ->
+                        if (seg.kind == "text" && seg.text.isNotBlank()) {
+                            Text(
+                                text = seg.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        } else if (seg.kind == "tool" && seg.log != null) {
+                            InlineToolLogRow(seg.log)
+                        }
+                    }
+                } else {
+                    Text(
+                        text = msg.content,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
 
-                if (toolLogs.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("AI Always Tools Executed:", style = MaterialTheme.typography.labelSmall, color = NexusSemanticColors.Success)
-                        toolLogs.forEach { log ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        if (log.status == "SUCCESS") Icons.Rounded.CheckCircle else Icons.Rounded.Error,
-                                        contentDescription = null,
-                                        tint = if (log.status == "SUCCESS") NexusSemanticColors.Success else MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = "${log.toolName}(${log.target}): ${log.summary}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = JetBrainsMonoFamily,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                    if (toolLogs.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            toolLogs.forEach { log ->
+                                InlineToolLogRow(log)
                             }
                         }
                     }
@@ -870,7 +1075,7 @@ private fun ChatMessageCard(
                             ) {
                                 Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Air Files", style = MaterialTheme.typography.labelSmall)
+                                Text("Files", style = MaterialTheme.typography.labelSmall)
                             }
                             FilledTonalButton(
                                 onClick = onExportZip,

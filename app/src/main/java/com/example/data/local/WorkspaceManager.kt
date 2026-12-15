@@ -37,19 +37,14 @@ class WorkspaceManager(private val context: Context) {
     }
 
     suspend fun ensureStarterWorkspaces() = withContext(Dispatchers.IO) {
-        val saasDir = getWorkspaceDir("saas-starter")
-        if (saasDir.listFiles().isNullOrEmpty()) {
-            writeFile("saas-starter", "index.html", STARTER_SAAS_HTML)
-            writeFile("saas-starter", "styles.css", STARTER_SAAS_CSS)
-            writeFile("saas-starter", "app.js", STARTER_SAAS_JS)
-            writeFile("saas-starter", "server.js", STARTER_SERVER_JS)
-            writeFile("saas-starter", "package.json", STARTER_PACKAGE_JSON)
-            writeFile("saas-starter", "README.md", "# Nexus SaaS Starter\nFull-stack SaaS landing + Express API workspace.\n")
-        }
-        val androidDir = getWorkspaceDir("android-compose-kit")
-        if (androidDir.listFiles().isNullOrEmpty()) {
-            writeFile("android-compose-kit", "MainScreen.kt", STARTER_COMPOSE_KT)
-            writeFile("android-compose-kit", "build.gradle.kts", "// Android Compose lightweight module\n")
+        val existingDirs = workspacesRoot.listFiles()?.filter { it.isDirectory }.orEmpty()
+        if (existingDirs.isEmpty()) {
+            val starterDir = getWorkspaceDir("my-app")
+            if (starterDir.listFiles().isNullOrEmpty()) {
+                writeFile("my-app", "index.html", STARTER_SAAS_HTML)
+                writeFile("my-app", "styles.css", STARTER_SAAS_CSS)
+                writeFile("my-app", "app.js", STARTER_SAAS_JS)
+            }
         }
     }
 
@@ -143,6 +138,14 @@ class WorkspaceManager(private val context: Context) {
         oldFile.renameTo(newFile)
     }
 
+    suspend fun moveFile(workspaceName: String, oldRelPath: String, newRelPath: String): Boolean = withContext(Dispatchers.IO) {
+        val oldFile = resolveSafe(workspaceName, oldRelPath) ?: return@withContext false
+        val newFile = resolveSafe(workspaceName, newRelPath) ?: return@withContext false
+        if (!oldFile.exists()) return@withContext false
+        newFile.parentFile?.mkdirs()
+        oldFile.renameTo(newFile)
+    }
+
     suspend fun importFromUri(workspaceName: String, uri: Uri, targetFileName: String): Boolean = withContext(Dispatchers.IO) {
         val dest = resolveSafe(workspaceName, targetFileName) ?: return@withContext false
         dest.parentFile?.mkdirs()
@@ -196,7 +199,7 @@ class WorkspaceManager(private val context: Context) {
             <head><meta name="viewport" content="width=device-width,initial-scale=1"/></head>
             <body style="background:#070B14;color:#F1F5F9;font-family:sans-serif;padding:24px;">
               <h2>No index.html in '$workspaceName'</h2>
-              <p>Ask Nexus AI Studio to build a web or SaaS app, or create <code>index.html</code> in Air Files.</p>
+              <p>Ask Nexus AI to build a web or app project, or create <code>index.html</code> in Files.</p>
             </body>
             </html>
             """.trimIndent()
